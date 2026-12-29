@@ -385,8 +385,14 @@
           </div>
 
           <div id="timerDisplay" class="font-mono text-2xl font-bold text-indigoHist-900 tracking-wider mb-1">00:00</div>
-          <div id="vuMeterWrap" class="hidden w-48 h-1.5 rounded-full bg-parchment-200 overflow-hidden mb-1.5" title="Nível real do áudio captado">
-            <div id="vuMeterBar" class="h-full w-0 bg-sage-600 transition-all duration-75 rounded-full"></div>
+          <div id="vuMeterWrap" class="hidden w-full max-w-[240px] mb-2 space-y-1">
+            <div class="flex items-center justify-between text-[10px] font-bold">
+              <span class="text-indigoHist-700/70">Captação de voz</span>
+              <span id="vuStatusLabel" class="px-2 py-0.5 rounded-full bg-red-100 text-red-700">Sem som</span>
+            </div>
+            <div class="w-full h-2.5 rounded-full bg-parchment-200 overflow-hidden">
+              <div id="vuMeterBar" class="h-full w-0 bg-red-500 transition-all duration-75 rounded-full"></div>
+            </div>
           </div>
           <p id="recordHint" class="text-xs text-indigoHist-700/75 mb-4 max-w-[260px]">Toque no microfone para escutar o professor ou teste com uma aula simulada.</p>
 
@@ -445,6 +451,18 @@
               </div>
               <input id="toggleProcessOnFinish" type="checkbox" checked class="sr-only peer" />
               <div class="w-9 h-5 bg-parchment-200 rounded-full peer peer-checked:bg-indigoHist-800 relative transition shrink-0 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-all peer-checked:after:translate-x-4"></div>
+            </label>
+
+            <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="volume-2" class="w-4 h-4 text-terracotta-500 shrink-0"></i>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-indigoHist-900 leading-tight">Modo Sala Distante / TV</div>
+                  <div class="text-[10px] text-indigoHist-700/70">Desliga supressão agressiva e reforça voz longe (2.2×)</div>
+                </div>
+              </div>
+              <input id="toggleDistantMic" type="checkbox" checked class="sr-only peer" />
+              <div class="w-9 h-5 bg-parchment-200 rounded-full peer peer-checked:bg-terracotta-500 relative transition shrink-0 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-all peer-checked:after:translate-x-4"></div>
             </label>
 
             <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
@@ -1092,6 +1110,7 @@
       aiBuffer: '',
       aiPolishInFlight: false,
       keepWakeLock: true,
+      distantMic: true,
       chunkCount: 0,
       currentSessionId: null,
       audioBlobs: [],
@@ -1115,6 +1134,7 @@
     let mediaStream = null;
     let audioCtx = null;
     let vuAnimFrame = null;
+    let vuStream = null;
     let timerInterval = null;
     let simInterval = null;
     let toastTimeout = null;
@@ -1720,6 +1740,41 @@
       }
     }
 
+    async function runFinalAIOrganization() {
+      const raw = (state.liveTranscript || '').trim();
+      if (!raw || !state.aiApiKey || state.aiProvider !== 'gemini') return;
+      const orgPrompt =
+        'Você é um organizador acadêmico fiel para um curso de História em português do Brasil. ' +
+        'Reorganize o texto abaixo em frases claras e estruturadas para caderno de estudo. ' +
+        'REGRAS ESTRITAS: ' +
+        '1) NÃO invente nenhuma informação, data ou nome que não esteja no texto (sem alucinações). ' +
+        '2) Destaque claramente datas com o prefixo "📅 [Data] " quando forem marcos importantes. ' +
+        '3) Destaque nomes próprios de pessoas/personagens históricos relevantes com "👤 [Personagem] " na primeira menção importante. ' +
+        '4) Se houver ponto de prova, use "⭐ [Ponto de Prova] ". ' +
+        '5) Exclua qualquer pergunta de aluno ou conversa de sala restante. ' +
+        'Texto:\n' + raw;
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.aiApiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: orgPrompt }] }],
+              generationConfig: { temperature: 0.0, topP: 0.1 }
+            })
+          }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const organized = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+        if (organized) {
+          state.liveTranscript = organized;
+          renderLiveArea();
+        }
+      } catch (e) {}
+    }
+
     async function polishLiveBufferWithAI(forceFlush) {
       if (state.captureMode !== 'live_ai' && !forceFlush) return;
       if (state.aiPolishInFlight) return;
@@ -1965,6 +2020,12 @@
         );
       });
 
+      // 5. Smart automatic detection of ANY proper name / titled person (e.g. "Dom Pedro II", "Rei Luís XIV", "Presidente Vargas", "Carlos Alberto")
+      const titleNameRx = /\b((?:Dom|D\.|Rei|Rainha|Imperador|Imperatriz|Presidente|General|Coronel|Papa|São|Santa|Santo|Príncipe|Princesa|Duque|Barão|Conde|Prof\.?|Professor|Professora)\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+(?:\s+(?:de|da|do|dos|das)\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+|\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+|\s+[IVX]+)*)/g;
+      text = text.replace(titleNameRx, (match) =>
+        pushToken(`<span class="highlight-person">${match}</span>`)
+      );
+
       // Restore all tokens in reverse-safe pass
       return text.replace(/@@CTOK_(\d+)@@/g, (_, idx) => tokens[Number(idx)] || '');
     }
@@ -2149,6 +2210,10 @@
       }
       const vuWrap = document.getElementById('vuMeterWrap');
       if (vuWrap) vuWrap.classList.add('hidden');
+      if (vuStream) {
+        try { vuStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+        vuStream = null;
+      }
       if (audioCtx) {
         try { audioCtx.close(); } catch (e) {}
         audioCtx = null;
@@ -2183,17 +2248,88 @@
         : 'Toque no microfone para escutar o professor ou teste com uma aula simulada.';
       renderLiveArea();
 
-      // Flush remaining live_ai buffer and auto-save when user tapped Stop
+      // Flush remaining live_ai buffer, run FINAL Gemini organization (dates + names + exam points), and auto-save!
       if (shouldAutoSave && (wasMode === 'speech' || wasMode === 'live_ai')) {
         if (wasMode === 'live_ai' && state.aiBuffer.trim()) {
           showToast('Finalizando e organizando o último trecho...');
           await polishLiveBufferWithAI(true);
+        }
+        if (wasMode === 'live_ai' && state.aiApiKey && state.aiProvider === 'gemini' && (state.liveTranscript || '').trim()) {
+          showToast('Estruturando datas, nomes e tópicos com IA...');
+          await runFinalAIOrganization();
         }
         const finalCheck = (state.liveTranscript || '').trim();
         if (finalCheck || hadLiveText) {
           saveCurrentNote();
         }
       }
+    }
+
+    async function startLiveVUMeter(existingStream) {
+      try {
+        const vuWrap = document.getElementById('vuMeterWrap');
+        const vuBar = document.getElementById('vuMeterBar');
+        const vuLbl = document.getElementById('vuStatusLabel');
+        if (!vuWrap || !vuBar || !vuLbl) return;
+
+        let stream = existingStream;
+        if (!stream && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: !state.distantMic,
+              autoGainControl: true
+            }
+          });
+          vuStream = stream;
+        }
+        if (!stream) return;
+
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = audioCtx || new AC();
+        if (!audioCtx) audioCtx = ctx;
+        if (ctx.state === 'suspended') await ctx.resume();
+
+        const srcNode = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.5;
+        srcNode.connect(analyser);
+
+        vuWrap.classList.remove('hidden');
+        const dataArr = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          if (!state.isRecording) return;
+          analyser.getByteTimeDomainData(dataArr);
+          let peak = 0;
+          let sum = 0;
+          for (let i = 0; i < dataArr.length; i++) {
+            const v = Math.abs((dataArr[i] - 128) / 128);
+            if (v > peak) peak = v;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / dataArr.length);
+          const pct = Math.min(100, Math.round(Math.max(rms * 420, peak * 130)));
+          vuBar.style.width = pct + '%';
+
+          if (pct >= 28) {
+            vuBar.style.backgroundColor = '#16A34A'; // green
+            vuLbl.textContent = 'Voz captada ✓';
+            vuLbl.className = 'px-2 py-0.5 rounded-full bg-green-100 text-green-800';
+          } else if (pct >= 10) {
+            vuBar.style.backgroundColor = '#D97706'; // yellow/amber
+            vuLbl.textContent = 'Som baixo';
+            vuLbl.className = 'px-2 py-0.5 rounded-full bg-amber-100 text-amber-800';
+          } else {
+            vuBar.style.backgroundColor = '#DC2626'; // red
+            vuLbl.textContent = 'Sem som';
+            vuLbl.className = 'px-2 py-0.5 rounded-full bg-red-100 text-red-700';
+          }
+          vuAnimFrame = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch (e) {}
     }
 
     async function startAudioBlockRecording() {
@@ -2206,7 +2342,7 @@
         mediaStream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: false,
-            noiseSuppression: true,
+            noiseSuppression: !state.distantMic,
             autoGainControl: true,
             channelCount: 1,
             sampleRate: 48000
@@ -2240,9 +2376,9 @@
             compressor.attack.value = 0.005;
             compressor.release.value = 0.18;
 
-            // Gentle gain boost for distant speakers
+            // Strong clean boost for distant classroom/TV speakers when distantMic is active
             const gainNode = audioCtx.createGain();
-            gainNode.gain.value = 1.45;
+            gainNode.gain.value = state.distantMic ? 2.2 : 1.4;
 
             // Real-time VU meter analyser
             const analyser = audioCtx.createAnalyser();
@@ -2260,24 +2396,39 @@
               recordStream = dest.stream;
             }
 
-            // Start live VU meter feedback
+            // Unified green/yellow/red VU meter feedback
             const vuWrap = document.getElementById('vuMeterWrap');
             const vuBar = document.getElementById('vuMeterBar');
-            if (vuWrap && vuBar) {
+            const vuLbl = document.getElementById('vuStatusLabel');
+            if (vuWrap && vuBar && vuLbl) {
               vuWrap.classList.remove('hidden');
               const dataArr = new Uint8Array(analyser.frequencyBinCount);
               const drawVU = () => {
                 if (!state.isRecording) return;
                 analyser.getByteTimeDomainData(dataArr);
+                let peak = 0;
                 let sum = 0;
                 for (let i = 0; i < dataArr.length; i++) {
-                  const v = (dataArr[i] - 128) / 128;
+                  const v = Math.abs((dataArr[i] - 128) / 128);
+                  if (v > peak) peak = v;
                   sum += v * v;
                 }
                 const rms = Math.sqrt(sum / dataArr.length);
-                const pct = Math.min(100, Math.round(rms * 340));
+                const pct = Math.min(100, Math.round(Math.max(rms * 420, peak * 130)));
                 vuBar.style.width = pct + '%';
-                vuBar.style.backgroundColor = pct > 75 ? '#C45A3B' : (pct > 18 ? '#4C6F5B' : '#C9933B');
+                if (pct >= 28) {
+                  vuBar.style.backgroundColor = '#16A34A';
+                  vuLbl.textContent = 'Voz captada ✓';
+                  vuLbl.className = 'px-2 py-0.5 rounded-full bg-green-100 text-green-800';
+                } else if (pct >= 10) {
+                  vuBar.style.backgroundColor = '#D97706';
+                  vuLbl.textContent = 'Som baixo';
+                  vuLbl.className = 'px-2 py-0.5 rounded-full bg-amber-100 text-amber-800';
+                } else {
+                  vuBar.style.backgroundColor = '#DC2626';
+                  vuLbl.textContent = 'Sem som';
+                  vuLbl.className = 'px-2 py-0.5 rounded-full bg-red-100 text-red-700';
+                }
                 vuAnimFrame = requestAnimationFrame(drawVU);
               };
               drawVU();
@@ -2371,6 +2522,8 @@
         recognition.onstart = () => {
           state.isRecording = true;
           startTimer();
+          requestWakeLock();
+          startLiveVUMeter(null);
           document.getElementById('btnRecord').classList.add('mic-pulse');
           document.getElementById('waveContainer').classList.add('recording');
           document.getElementById('micIcon').setAttribute('data-lucide', 'square');
@@ -3560,6 +3713,12 @@
         showToast(`Período "${val}" adicionado!`);
       });
 
+      // Distant mic / TV toggle
+      document.getElementById('toggleDistantMic').addEventListener('change', (e) => {
+        state.distantMic = e.target.checked;
+        showToast(state.distantMic ? 'Modo Sala Distante / TV ativado (2.2×)' : 'Filtro padrão de microfone ativado');
+      });
+
       // Wake Lock toggle
       document.getElementById('toggleWakeLock').addEventListener('change', (e) => {
         state.keepWakeLock = e.target.checked;
@@ -3656,7 +3815,9 @@
     window.addEventListener('DOMContentLoaded', init);
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+        navigator.serviceWorker.register('./service-worker.js').then((reg) => {
+          if (reg.update) reg.update();
+        }).catch(() => {});
       });
     }
   </script>
