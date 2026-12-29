@@ -1664,13 +1664,17 @@
       wrap.classList.remove('hidden');
       setProgress(10, 'Preparando áudio completo (sem cortes)...');
 
+      const eraCtx = (document.getElementById('lectureEra')?.value || '').trim();
+      const titleCtx = (document.getElementById('lectureTitle')?.value || '').trim();
       const promptText =
-        'Você é um transcritor acadêmico fiel para um curso de História em português do Brasil. ' +
-        'REGRAS ESTRITAS: ' +
-        '1) Transcreva APENAS o que é realmente falado no áudio — NUNCA invente, complete ou deduza palavras, datas ou fatos que não foram ditos (sem alucinações). Se um trecho estiver realmente inaudível, marque como [inaudível]. ' +
+        'Você é um assistente acadêmico especialista em História que transforma aulas faladas em anotações completas, coesas e bem escritas em português do Brasil. ' +
+        (eraCtx || titleCtx ? `Contexto da aula — Período: ${eraCtx || 'Geral'}${titleCtx ? ', Tema: ' + titleCtx : ''}. ` : '') +
+        'REGRAS: ' +
+        '1) Transcreva e reconstrua o discurso do professor em parágrafos fluidos que façam completo sentido. Quando houver trechos inaudíveis, abafados ou frases cortadas, COMPLETE o raciocínio usando o contexto histórico e o restante da explicação (NÃO deixe "[inaudível]" no texto). ' +
         '2) Ignore barulhos de fundo, conversas paralelas, chamadas e perguntas de alunos feitas ao professor. ' +
-        '3) Mantenha exatamente todas as datas, séculos, nomes próprios e conceitos históricos mencionados. ' +
-        '4) Formate em frases claras com pontuação correta. Se o professor destacar algo importante para a prova, inicie a frase com "⭐ [Ponto de Prova] ".';
+        '3) Preserve e corrija datas, séculos, nomes próprios e conceitos históricos citados (corrigindo eventuais erros fonéticos). ' +
+        '4) Destaque marcos cronológicos com "📅 [Data] ", personagens históricos relevantes com "👤 [Personagem] " na primeira menção importante e dicas de prova com "⭐ [Ponto de Prova] ". ' +
+        '5) Estruture em frases e parágrafos claros, didáticos e prontos para estudar.';
 
       try {
         let finalTranscript = '';
@@ -1683,7 +1687,7 @@
               { text: promptText },
               { fileData: { mimeType: uploaded.mimeType || mime, fileUri: uploaded.uri } }
             ],
-            { temperature: 0.0, topP: 0.1 }
+            { temperature: 0.35, topP: 0.9 }
           );
           finalTranscript = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
         } else {
@@ -1731,20 +1735,22 @@
     async function runFinalAIOrganization() {
       const raw = (state.liveTranscript || '').trim();
       if (!raw || !state.aiApiKey || state.aiProvider !== 'gemini') return;
+      const eraCtx = (document.getElementById('lectureEra')?.value || '').trim();
+      const titleCtx = (document.getElementById('lectureTitle')?.value || '').trim();
       const orgPrompt =
-        'Você é um organizador acadêmico fiel para um curso de História em português do Brasil. ' +
-        'Reorganize o texto abaixo em frases claras e estruturadas para caderno de estudo. ' +
-        'REGRAS ESTRITAS: ' +
-        '1) NÃO invente nenhuma informação, data ou nome que não esteja no texto (sem alucinações). ' +
+        'Você é um editor acadêmico de História que transforma rascunhos de aula em uma anotação completa, coesa e excelente para estudo em português do Brasil. ' +
+        (eraCtx || titleCtx ? `Contexto da aula — Período: ${eraCtx || 'Geral'}${titleCtx ? ', Tema: ' + titleCtx : ''}. ` : '') +
+        'REGRAS: ' +
+        '1) Reescreva o texto abaixo em parágrafos fluidos, bem conectados e que façam total sentido. Se houver frases incompletas, truncadas, palavras trocadas pelo microfone ou trechos "[inaudível]", COMPLETE e reconstrua o sentido usando o contexto da aula e conhecimento histórico preciso. ' +
         '2) Destaque claramente datas com o prefixo "📅 [Data] " quando forem marcos importantes. ' +
         '3) Destaque nomes próprios de pessoas/personagens históricos relevantes com "👤 [Personagem] " na primeira menção importante. ' +
         '4) Se houver ponto de prova, use "⭐ [Ponto de Prova] ". ' +
-        '5) Exclua qualquer pergunta de aluno ou conversa de sala restante. ' +
+        '5) Exclua qualquer pergunta de aluno, pedido para repetir ou conversa de sala restante. ' +
         'Texto:\n' + raw;
       try {
         const data = await callGeminiAPI(
           [{ text: orgPrompt }],
-          { temperature: 0.0, topP: 0.1 }
+          { temperature: 0.35, topP: 0.9 }
         );
         const organized = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
         if (organized) {
@@ -1776,19 +1782,22 @@
       if (badge) badge.classList.remove('hidden');
       if (badgeTxt) badgeTxt.textContent = 'IA editando e organizando o trecho ao vivo...';
 
+      const eraCtx = (document.getElementById('lectureEra')?.value || '').trim();
+      const titleCtx = (document.getElementById('lectureTitle')?.value || '').trim();
       const prompt =
-        'Você está fazendo anotação SIMULTÂNEA fiel de uma aula de História em português. ' +
+        'Você está escrevendo anotações SIMULTÂNEAS e completas de uma aula de História em português do Brasil. ' +
+        (eraCtx || titleCtx ? `Contexto da aula — Período: ${eraCtx || 'Geral'}${titleCtx ? ', Tema: ' + titleCtx : ''}. ` : '') +
         'REGRAS: ' +
-        '1) Corrija apenas pontuação e erros óbvios de reconhecimento de voz — NUNCA invente ou acrescente fatos, datas ou palavras que não estejam no trecho. ' +
+        '1) Transforme a fala abaixo em frases coesas, claras e bem pontuadas que façam sentido completo. Corrija erros do microfone e complete palavras ou trechos cortados/inaudíveis com base no contexto histórico. ' +
         '2) EXCLUA perguntas de alunos, pedidos para repetir ou conversas de sala. ' +
         '3) Se o trecho for apenas ruído ou pergunta de aluno, responda exatamente VAZIO. ' +
-        '4) Se for um destaque de prova, comece com "⭐ [Ponto de Prova] ". ' +
+        '4) Use "📅 [Data] " para datas importantes, "👤 [Personagem] " para personagens históricos e "⭐ [Ponto de Prova] " para destaques de prova. ' +
         'Trecho:\n' + chunk;
 
       try {
         const data = await callGeminiAPI(
           [{ text: prompt }],
-          { temperature: 0.0, topP: 0.1 }
+          { temperature: 0.35, topP: 0.9 }
         );
         const polished = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
         if (polished && polished.toUpperCase() !== 'VAZIO') {
@@ -2210,6 +2219,9 @@
       }
       releaseWakeLock();
       state.isRecording = false;
+      window._speechVURunning = false;
+      if (window._speechRestartTimer) { clearTimeout(window._speechRestartTimer); window._speechRestartTimer = null; }
+      if (window._speechVUTimer) { clearInterval(window._speechVUTimer); window._speechVUTimer = null; }
       state.isSimulating = false;
       state.liveInterim = '';
       stopTimer();
@@ -2245,6 +2257,42 @@
           saveCurrentNote();
         }
       }
+    }
+
+    function startSpeechActivityVU() {
+      // Lightweight VU driven by SpeechRecognition events (avoids getUserMedia mic conflict on Android/iOS!)
+      const vuWrap = document.getElementById('vuMeterWrap');
+      const vuBar = document.getElementById('vuMeterBar');
+      const vuLbl = document.getElementById('vuStatusLabel');
+      if (!vuWrap || !vuBar || !vuLbl) return;
+      vuWrap.classList.remove('hidden');
+      if (window._speechVUTimer) clearInterval(window._speechVUTimer);
+      window._speechVUTimer = setInterval(() => {
+        if (!state.isRecording || !window._speechVURunning) {
+          clearInterval(window._speechVUTimer);
+          window._speechVUTimer = null;
+          return;
+        }
+        const age = Date.now() - (window._lastSpeechAt || 0);
+        let pct = 3;
+        if (age < 700) pct = 68;
+        else if (age < 1600) pct = 34;
+        else if (age < 2600) pct = 12;
+        vuBar.style.width = pct + '%';
+        if (pct >= 20) {
+          vuBar.style.backgroundColor = '#16a34a';
+          vuLbl.textContent = 'Voz captada (alta)';
+          vuLbl.className = 'text-[10px] font-bold text-green-700';
+        } else if (pct >= 6) {
+          vuBar.style.backgroundColor = '#eab308';
+          vuLbl.textContent = 'Áudio fraco';
+          vuLbl.className = 'text-[10px] font-bold text-amber-600';
+        } else {
+          vuBar.style.backgroundColor = '#dc2626';
+          vuLbl.textContent = 'Aguardando voz...';
+          vuLbl.className = 'text-[10px] font-bold text-red-600';
+        }
+      }, 180);
     }
 
     async function startLiveVUMeter(existingStream) {
@@ -2508,15 +2556,27 @@
 
         recognition.onstart = () => {
           state.isRecording = true;
+          window._speechVURunning = true;
           startTimer();
           requestWakeLock();
-          startLiveVUMeter(null);
+          startSpeechActivityVU();
           document.getElementById('btnRecord').classList.add('mic-pulse');
           document.getElementById('waveContainer').classList.add('recording');
           document.getElementById('micIcon').setAttribute('data-lucide', 'square');
-          document.getElementById('recordHint').textContent = 'Escutando em português... Fale normalmente ou toque para pausar.';
+          document.getElementById('recordHint').textContent = state.captureMode === 'live_ai'
+            ? 'Escutando ao vivo em português + IA organizando simultaneamente...'
+            : 'Escutando em português... As palavras aparecem aqui em tempo real.';
           refreshIcons();
           updateStatusBadge('recording');
+          renderLiveArea();
+        };
+
+        recognition.onsoundstart = () => {
+          window._lastSpeechAt = Date.now();
+        };
+
+        recognition.onspeechstart = () => {
+          window._lastSpeechAt = Date.now();
         };
 
         recognition.onresult = (event) => {
@@ -2545,17 +2605,44 @@
         };
 
         recognition.onerror = (ev) => {
-          if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-            showToast('Permissão de microfone negada. Use "Simular Aula" para testar.');
-          } else {
-            showToast('Não foi possível acessar o microfone. Tente "Simular Aula".');
+          const err = ev && ev.error;
+          // Ignore transient pauses / browser auto-restarts so live transcription stays alive
+          if (err === 'no-speech' || err === 'aborted') {
+            return;
           }
-          stopAllCapture();
+          if (err === 'network') {
+            showToast('Oscilação na rede — tentando retomar transcrição ao vivo...');
+            return;
+          }
+          if (err === 'not-allowed' || err === 'service-not-allowed') {
+            showToast('Permissão de microfone negada. Use "Simular Aula" para testar.');
+            stopAllCapture();
+            return;
+          }
+          if (err === 'audio-capture') {
+            showToast('Microfone ocupado ou indisponível no momento.');
+            stopAllCapture();
+            return;
+          }
+          showToast('Aviso no microfone (' + (err || 'desconhecido') + ').');
         };
 
         recognition.onend = () => {
           if (state.isRecording) {
-            try { recognition.start(); } catch (e) { stopAllCapture(); }
+            if (window._speechRestartTimer) clearTimeout(window._speechRestartTimer);
+            window._speechRestartTimer = setTimeout(() => {
+              if (!state.isRecording || !recognition) return;
+              try {
+                recognition.start();
+              } catch (e) {
+                // Retry once more shortly if browser is still releasing mic
+                setTimeout(() => {
+                  if (state.isRecording && recognition) {
+                    try { recognition.start(); } catch (err2) {}
+                  }
+                }, 400);
+              }
+            }, 220);
           }
         };
 
