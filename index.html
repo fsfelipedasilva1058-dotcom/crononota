@@ -254,11 +254,6 @@
       }
     }
   </style>
-  <meta name="theme-color" content="#1D2C4D" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="manifest" href="./manifest.json" />
-  <link rel="apple-touch-icon" href="./icon-192.png" />
 </head>
 <body class="min-h-screen flex justify-center items-start md:py-6 md:px-4">
   <div class="app-shell w-full max-w-md min-h-screen md:min-h-[820px] md:max-h-[900px] md:rounded-[34px] flex flex-col overflow-hidden relative">
@@ -952,7 +947,7 @@
       const icon = document.getElementById('themeIcon');
       if (icon) {
         icon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
-        if (window.lucide && lucide.createIcons) lucide.createIcons();
+        refreshIcons();
       }
       try { localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light'); } catch (e) {}
     }
@@ -1118,8 +1113,7 @@
       importedFile: null,
       aiProvider: 'gemini',
       aiApiKey: '',
-      splitMinutes: 15,
-      splitGroups: [],
+      workingGeminiModel: '',
       elapsedSec: 0,
       liveTab: 'formatted',
       activeNoteId: null,
@@ -1495,45 +1489,6 @@
       }
     }
 
-    function computeSplitGroups() {
-      const splitMins = Number(state.splitMinutes) || 15;
-      if (state.importedFile) {
-        // Slice large external audio files evenly (~15 min ≈ ~10 MB for voice recordings)
-        const approxPartBytes = splitMins * 700 * 1024;
-        const f = state.importedFile;
-        const parts = [];
-        let offset = 0;
-        let idx = 1;
-        while (offset < f.size) {
-          const end = Math.min(offset + approxPartBytes, f.size);
-          parts.push({
-            index: idx,
-            label: `Parte ${idx}`,
-            estMin: `~${splitMins} min`,
-            blob: f.slice(offset, end, f.type || 'audio/mpeg')
-          });
-          offset = end;
-          idx += 1;
-        }
-        return parts;
-      }
-
-      // Group recorded 1-minute IndexedDB chunks into splitMins-minute parts
-      const blobs = state.audioBlobs || [];
-      if (blobs.length === 0) return [];
-      const parts = [];
-      for (let i = 0; i < blobs.length; i += splitMins) {
-        const slice = blobs.slice(i, i + splitMins);
-        const mime = slice[0].type || state.audioMimeType || 'audio/webm';
-        parts.push({
-          index: parts.length + 1,
-          label: `Parte ${parts.length + 1}`,
-          estMin: `${slice.length} min`,
-          blob: new Blob(slice, { type: mime })
-        });
-      }
-      return parts;
-    }
 
     function updateAudioReadyUI() {
       const card = document.getElementById('audioReadyCard');
@@ -1569,18 +1524,6 @@
       } catch (e) {}
     }
 
-    function blobToBase64(blob) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const res = String(reader.result || '');
-          const comma = res.indexOf(',');
-          resolve(comma >= 0 ? res.slice(comma + 1) : res);
-        };
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(blob);
-      });
-    }
 
     async function uploadFileToGemini(fullBlob, mime, onProgress) {
       const key = encodeURIComponent(state.aiApiKey);
@@ -1627,6 +1570,65 @@
       }
       if (fileObj.state === 'FAILED') throw new Error('O Gemini não conseguiu processar este áudio.');
       return fileObj;
+    }
+
+    const GEMINI_MODEL_CANDIDATES = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.8-flash',
+      'gemini-2.5-flash-lite'
+    ];
+
+    async function callGeminiAPI(parts, generationConfig) {
+      const key = encodeURIComponent(state.aiApiKey);
+      const candidates = state.workingGeminiModel
+        ? [state.workingGeminiModel, ...GEMINI_MODEL_CANDIDATES.filter(m => m !== state.workingGeminiModel)]
+        : [...GEMINI_MODEL_CANDIDATES];
+
+      let lastErr = null;
+      for (const model of candidates) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+        const tryRequest = async (includeGenCfg) => {
+          const payload = { contents: [{ parts }] };
+          if (includeGenCfg && generationConfig) payload.generationConfig = generationConfig;
+          return fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+        };
+
+        let res = await tryRequest(true);
+        if (res.status === 400 && generationConfig) {
+          const errText = await res.clone().text().catch(() => '');
+          if (/temperature|top[_pP]|generation|parameter|not supported/i.test(errText)) {
+            res = await tryRequest(false);
+          }
+        }
+
+        if (res.ok) {
+          state.workingGeminiModel = model;
+          return await res.json();
+        }
+
+        let apiMsg = '';
+        try {
+          const errJson = await res.json();
+          apiMsg = errJson?.error?.message || '';
+        } catch (e) {}
+
+        lastErr = new Error(
+          apiMsg
+            ? `Erro Gemini (${res.status}): ${apiMsg.slice(0, 140)}`
+            : `Erro Gemini (${res.status}) em ${model}`
+        );
+
+        // If 404 (deprecated/unavailable model for this key), fall back to next model
+        if (res.status === 404) continue;
+        // For auth/quota errors (401/403/429), stop immediately and report clearly
+        if (res.status === 401 || res.status === 403 || res.status === 429) throw lastErr;
+      }
+      throw lastErr || new Error('Nenhum modelo Gemini disponível respondeu.');
     }
 
     async function transcribeAudioWithAI(autoSaveAfter = false) {
@@ -1676,27 +1678,13 @@
         if (state.aiProvider === 'gemini') {
           const uploaded = await uploadFileToGemini(fullBlob, mime, setProgress);
           setProgress(82, 'Transcrevendo e organizando anotação completa...');
-          const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.aiApiKey)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{
-                  parts: [
-                    { text: promptText },
-                    { fileData: { mimeType: uploaded.mimeType || mime, fileUri: uploaded.uri } }
-                  ]
-                }],
-                generationConfig: {
-                  temperature: 0.0,
-                  topP: 0.1
-                }
-              })
-            }
+          const data = await callGeminiAPI(
+            [
+              { text: promptText },
+              { fileData: { mimeType: uploaded.mimeType || mime, fileUri: uploaded.uri } }
+            ],
+            { temperature: 0.0, topP: 0.1 }
           );
-          if (!res.ok) throw new Error(`Erro Gemini (${res.status})`);
-          const data = await res.json();
           finalTranscript = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
         } else {
           // Whisper API has a 25 MB single-file limit
@@ -1754,19 +1742,10 @@
         '5) Exclua qualquer pergunta de aluno ou conversa de sala restante. ' +
         'Texto:\n' + raw;
       try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.aiApiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: orgPrompt }] }],
-              generationConfig: { temperature: 0.0, topP: 0.1 }
-            })
-          }
+        const data = await callGeminiAPI(
+          [{ text: orgPrompt }],
+          { temperature: 0.0, topP: 0.1 }
         );
-        if (!res.ok) return;
-        const data = await res.json();
         const organized = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
         if (organized) {
           state.liveTranscript = organized;
@@ -1807,22 +1786,10 @@
         'Trecho:\n' + chunk;
 
       try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.aiApiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: {
-                temperature: 0.0,
-                topP: 0.1
-              }
-            })
-          }
+        const data = await callGeminiAPI(
+          [{ text: prompt }],
+          { temperature: 0.0, topP: 0.1 }
         );
-        if (!res.ok) throw new Error('API ' + res.status);
-        const data = await res.json();
         const polished = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
         if (polished && polished.toUpperCase() !== 'VAZIO') {
           state.liveTranscript = (state.liveTranscript + ' ' + polished).trim();
@@ -1880,6 +1847,16 @@
       return val;
     }
 
+    function refreshIcons() {
+      try {
+        if (window.lucide && typeof lucide.createIcons === 'function') {
+          refreshIcons();
+        }
+      } catch (e) {}
+    }
+
+    const TITLE_NAME_REGEX = /\b((?:Dom|D\.|Rei|Rainha|Imperador|Imperatriz|Presidente|General|Coronel|Papa|São|Santa|Santo|Príncipe|Princesa|Duque|Barão|Conde|Prof\.?|Professor|Professora)\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+(?:\s+(?:de|da|do|dos|das)\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+|\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+|\s+[IVX]+)*)/g;
+
     const DATE_REGEX_GLOBAL = /(?:séc(?:ulo)?\.?\s+(?:XXI|XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I|\d{1,2})(?:\s*a\.C\.|\s*d\.C\.)?|\b\d{1,2}\s+de\s+(?:janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s+de\s+\d{4}|\b\d{3,4}(?:\s*a\.C\.|\s*d\.C\.)?\b)/gi;
     const CONCEPT_REGEX_LIST = [...HISTORY_CONCEPTS]
       .sort((a, b) => b.length - a.length)
@@ -1889,7 +1866,7 @@
       .map(fig => new RegExp(`\\b(${fig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})\\b`, 'gi'));
 
     function extractInsights(text) {
-      const cacheKey = text && text.length > 0 ? `${text.length}:${text.slice(0, 48)}:${text.slice(-24)}` : '';
+      const cacheKey = text && text.length > 0 ? `${text.length}:${text.slice(0, 32)}:${text.slice(Math.floor(text.length/2), Math.floor(text.length/2)+16)}:${text.slice(-24)}` : '';
       if (cacheKey && insightsCache.has(cacheKey)) {
         return insightsCache.get(cacheKey);
       }
@@ -1897,6 +1874,7 @@
       const dateRegex = /(?:séc(?:ulo)?\.?\s+(?:XXI|XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I|\d{1,2})(?:\s*a\.C\.|\s*d\.C\.)?|\b\d{3,4}(?:\s*a\.C\.|\s*d\.C\.)?\b|\b\d{1,2}\s+de\s+(?:janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s+de\s+\d{4})/gi;
       const datesSet = new Set();
       let dm;
+      dateRegex.lastIndex = 0;
       while ((dm = dateRegex.exec(safe)) !== null) {
         const cleaned = dm[0].trim();
         if (cleaned.length >= 3) datesSet.add(cleaned);
@@ -1932,7 +1910,7 @@
         people,
         datedEvents
       };
-      if (cacheKey) insightsCache.set(cacheKey, result);
+      if (cacheKey) { if (insightsCache.size >= 200) insightsCache.delete(insightsCache.keys().next().value); insightsCache.set(cacheKey, result); }
       return result;
     }
 
@@ -2021,8 +1999,8 @@
       });
 
       // 5. Smart automatic detection of ANY proper name / titled person (e.g. "Dom Pedro II", "Rei Luís XIV", "Presidente Vargas", "Carlos Alberto")
-      const titleNameRx = /\b((?:Dom|D\.|Rei|Rainha|Imperador|Imperatriz|Presidente|General|Coronel|Papa|São|Santa|Santo|Príncipe|Princesa|Duque|Barão|Conde|Prof\.?|Professor|Professora)\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+(?:\s+(?:de|da|do|dos|das)\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+|\s+[A-ZÁÀÂÃÉÈÊÍÌÓÒÔÕÚÙÇ][a-záàâãéèêíìóòôõúùç]+|\s+[IVX]+)*)/g;
-      text = text.replace(titleNameRx, (match) =>
+      TITLE_NAME_REGEX.lastIndex = 0;
+      text = text.replace(TITLE_NAME_REGEX, (match) =>
         pushToken(`<span class="highlight-person">${match}</span>`)
       );
 
@@ -2097,7 +2075,7 @@
               </p>
             </div>
           `;
-          lucide.createIcons();
+          refreshIcons();
         } else if (!cleanText && !pendingLive) {
           formattedView.innerHTML = '<p class="text-indigoHist-700/50 italic text-xs text-center py-6">A anotação organizada aparecerá aqui em tempo real, com <span class="highlight-date">datas</span>, <span class="highlight-concept">conceitos</span> e <span class="highlight-person">personagens</span> destacados.</p>';
         } else {
@@ -2200,7 +2178,11 @@
 
       if (mediaRecorder && mediaRecorder.state !== 'inactive') {
         try {
-          if (mediaRecorder.requestData) mediaRecorder.requestData();
+          if (typeof mediaRecorder.requestData === 'function' && mediaRecorder.state === 'recording') {
+            mediaRecorder.requestData();
+          }
+        } catch (e) {}
+        try {
           mediaRecorder.stop();
         } catch (e) {}
       }
@@ -2238,7 +2220,7 @@
       btn.classList.remove('mic-pulse');
       wave.classList.remove('recording');
       document.getElementById('micIcon').setAttribute('data-lucide', 'mic');
-      lucide.createIcons();
+      refreshIcons();
       updateStatusBadge('ready');
       const remCount = state.filteredOut ? state.filteredOut.length : 0;
       hint.textContent = state.liveTranscript
@@ -2310,14 +2292,17 @@
             sum += v * v;
           }
           const rms = Math.sqrt(sum / dataArr.length);
-          const pct = Math.min(100, Math.round(Math.max(rms * 420, peak * 130)));
+          // Use either analyser level OR recent SpeechRecognition voice activity (handles Android exclusive mic lock)
+          const recentSpeech = (Date.now() - (window._lastSpeechAt || 0)) < 1400;
+          const rawPct = Math.min(100, Math.round(Math.max(rms * 650, peak * 200)));
+          const pct = recentSpeech ? Math.max(rawPct, 52) : rawPct;
           vuBar.style.width = pct + '%';
 
-          if (pct >= 28) {
+          if (pct >= 20) {
             vuBar.style.backgroundColor = '#16A34A'; // green
             vuLbl.textContent = 'Voz captada ✓';
             vuLbl.className = 'px-2 py-0.5 rounded-full bg-green-100 text-green-800';
-          } else if (pct >= 10) {
+          } else if (pct >= 6) {
             vuBar.style.backgroundColor = '#D97706'; // yellow/amber
             vuLbl.textContent = 'Som baixo';
             vuLbl.className = 'px-2 py-0.5 rounded-full bg-amber-100 text-amber-800';
@@ -2403,6 +2388,7 @@
             if (vuWrap && vuBar && vuLbl) {
               vuWrap.classList.remove('hidden');
               const dataArr = new Uint8Array(analyser.frequencyBinCount);
+              state.isRecording = true;
               const drawVU = () => {
                 if (!state.isRecording) return;
                 analyser.getByteTimeDomainData(dataArr);
@@ -2414,13 +2400,13 @@
                   sum += v * v;
                 }
                 const rms = Math.sqrt(sum / dataArr.length);
-                const pct = Math.min(100, Math.round(Math.max(rms * 420, peak * 130)));
+                const pct = Math.min(100, Math.round(Math.max(rms * 650, peak * 200)));
                 vuBar.style.width = pct + '%';
-                if (pct >= 28) {
+                if (pct >= 20) {
                   vuBar.style.backgroundColor = '#16A34A';
                   vuLbl.textContent = 'Voz captada ✓';
                   vuLbl.className = 'px-2 py-0.5 rounded-full bg-green-100 text-green-800';
-                } else if (pct >= 10) {
+                } else if (pct >= 6) {
                   vuBar.style.backgroundColor = '#D97706';
                   vuLbl.textContent = 'Som baixo';
                   vuLbl.className = 'px-2 py-0.5 rounded-full bg-amber-100 text-amber-800';
@@ -2487,10 +2473,11 @@
         document.getElementById('waveContainer').classList.add('recording');
         document.getElementById('micIcon').setAttribute('data-lucide', 'square');
         document.getElementById('recordHint').textContent = 'Gravando áudio em blocos de 1 min no aparelho (ideal para 2h).';
-        lucide.createIcons();
+        refreshIcons();
         updateStatusBadge('recording');
         renderLiveArea();
       } catch (e) {
+        state.isRecording = false;
         showToast('Permissão de microfone negada ou indisponível.');
         stopAllCapture();
       }
@@ -2528,11 +2515,12 @@
           document.getElementById('waveContainer').classList.add('recording');
           document.getElementById('micIcon').setAttribute('data-lucide', 'square');
           document.getElementById('recordHint').textContent = 'Escutando em português... Fale normalmente ou toque para pausar.';
-          lucide.createIcons();
+          refreshIcons();
           updateStatusBadge('recording');
         };
 
         recognition.onresult = (event) => {
+          window._lastSpeechAt = Date.now();
           let interim = '';
           let finalText = '';
           for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -2606,7 +2594,7 @@
       document.getElementById('waveContainer').classList.add('recording');
       document.getElementById('micIcon').setAttribute('data-lucide', 'square');
       document.getElementById('recordHint').textContent = 'Simulando a fala do professor em tempo real...';
-      lucide.createIcons();
+      refreshIcons();
       updateStatusBadge('simulating');
 
       let i = 0;
@@ -2727,7 +2715,7 @@
       if (viewName === 'notes') renderNotesView();
       if (viewName === 'timeline') renderTimelineView();
       if (viewName === 'summary') renderSummaryView();
-      lucide.createIcons();
+      refreshIcons();
     }
 
     function renderNotesView() {
@@ -2779,7 +2767,7 @@
           const btn = document.getElementById('btnRestoreSamples');
           if (btn) btn.addEventListener('click', restoreDefaultNotes);
         }
-        lucide.createIcons();
+        refreshIcons();
         return;
       }
 
@@ -2875,7 +2863,7 @@
           document.getElementById('confirmModal').classList.remove('hidden');
         });
       });
-      lucide.createIcons();
+      refreshIcons();
     }
 
     function renderTimelineView() {
@@ -2990,7 +2978,7 @@
           showToast('Evento removido da linha do tempo');
         });
       });
-      lucide.createIcons();
+      refreshIcons();
     }
 
     function renderSummaryView() {
@@ -3154,7 +3142,7 @@
       state.modalTab = 'structured';
       renderModalContent();
       document.getElementById('noteModal').classList.remove('hidden');
-      lucide.createIcons();
+      refreshIcons();
     }
 
     function closeNoteModal() {
@@ -3403,19 +3391,10 @@
           '\nResponda APENAS em JSON válido, sem markdown, no formato: [{"dateLabel":"ex: 1789","snippet":"resumo curto e preciso"}]';
 
         try {
-          const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.aiApiKey)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: { temperature: 0.2 }
-              })
-            }
+          const data = await callGeminiAPI(
+            [{ text: prompt }],
+            { temperature: 0.2 }
           );
-          if (!res.ok) throw new Error('Erro API ' + res.status);
-          const data = await res.json();
           let rawText = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
           rawText = rawText.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
           const arr = JSON.parse(rawText);
@@ -3436,7 +3415,7 @@
           renderTimelineView();
           showToast(`${arr.length} eventos criados para "${era}"!`);
         } catch (err) {
-          showToast('Não foi possível gerar agora. Verifique sua chave Gemini.');
+          showToast('Não foi possível gerar agora: ' + (err.message || 'verifique sua chave Gemini.'));
         } finally {
           btn.disabled = false;
           lbl.textContent = 'Gerar';
@@ -3605,7 +3584,7 @@
           deferredInstallPrompt = null;
         } else {
           document.getElementById('installModal').classList.remove('hidden');
-          lucide.createIcons();
+          refreshIcons();
         }
       });
       document.getElementById('btnCloseInstallModal').addEventListener('click', () => {
@@ -3809,17 +3788,10 @@
 
       loadAIConfig();
       renderLiveArea();
-      lucide.createIcons();
+      refreshIcons();
     }
 
     window.addEventListener('DOMContentLoaded', init);
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./service-worker.js').then((reg) => {
-          if (reg.update) reg.update();
-        }).catch(() => {});
-      });
-    }
   </script>
 </body>
 </html>
