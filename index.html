@@ -1850,7 +1850,7 @@
     function refreshIcons() {
       try {
         if (window.lucide && typeof lucide.createIcons === 'function') {
-          refreshIcons();
+          lucide.createIcons();
         }
       } catch (e) {}
     }
