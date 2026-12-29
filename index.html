@@ -385,6 +385,9 @@
           </div>
 
           <div id="timerDisplay" class="font-mono text-2xl font-bold text-indigoHist-900 tracking-wider mb-1">00:00</div>
+          <div id="vuMeterWrap" class="hidden w-48 h-1.5 rounded-full bg-parchment-200 overflow-hidden mb-1.5" title="Nível real do áudio captado">
+            <div id="vuMeterBar" class="h-full w-0 bg-sage-600 transition-all duration-75 rounded-full"></div>
+          </div>
           <p id="recordHint" class="text-xs text-indigoHist-700/75 mb-4 max-w-[260px]">Toque no microfone para escutar o professor ou teste com uma aula simulada.</p>
 
           <div class="flex items-center justify-center gap-4">
@@ -651,6 +654,27 @@
           </div>
         </div>
 
+        <!-- AI Timeline Generator Card -->
+        <div class="bg-white rounded-2xl p-3.5 border border-parchment-200 shadow-sm space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-indigoHist-900 flex items-center gap-1.5">
+              <i data-lucide="sparkles" class="w-4 h-4 text-gold-500"></i>
+              Criar Linha do Tempo com IA
+            </span>
+            <button id="btnAddTimelineEvent" type="button" class="px-2.5 py-1 rounded-lg bg-parchment-100 hover:bg-parchment-200 text-indigoHist-800 text-[10px] font-bold flex items-center gap-1 transition">
+              <i data-lucide="plus" class="w-3 h-3"></i>
+              <span>Evento</span>
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="tlGenEraSelect" class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-parchment-50 border border-parchment-200 text-xs text-indigoHist-900 focus:outline-none"></select>
+            <button id="btnGenerateTimelineAI" type="button" class="shrink-0 px-3.5 py-2 rounded-xl bg-indigoHist-800 hover:bg-indigoHist-900 text-white text-xs font-bold flex items-center gap-1.5 transition active:scale-95">
+              <i data-lucide="wand-2" class="w-3.5 h-3.5 text-gold-500"></i>
+              <span id="btnGenTLLabel">Gerar</span>
+            </button>
+          </div>
+        </div>
+
         <div id="timelineEraFilter" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
 
         <div id="timelineContainer" class="relative pl-6 space-y-4 before:content-[''] before:absolute before:left-[9px] before:top-2 before:bottom-2 before:w-[2px] before:bg-parchment-300">
@@ -789,6 +813,31 @@
       </div>
     </div>
 
+    <!-- Timeline Event Create/Edit Modal -->
+    <div id="tlEventModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-indigoHist-900/60 p-4">
+      <div class="bg-white rounded-2xl p-5 max-w-xs w-full shadow-xl space-y-3.5 animate-in">
+        <div class="flex items-center justify-between">
+          <h4 id="tlEventModalTitle" class="font-serif font-bold text-indigoHist-900 text-base">Novo Evento</h4>
+          <button id="btnCloseTlModal" type="button" class="text-xs font-bold text-indigoHist-700/70 hover:text-indigoHist-900">Fechar</button>
+        </div>
+        <div class="space-y-2.5">
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-indigoHist-700/70 mb-1">Data / Século</label>
+            <input id="tlEvDate" type="text" placeholder="Ex.: 1789 ou 508 a.C." class="w-full px-3 py-2 rounded-xl bg-parchment-50 border border-parchment-200 text-xs text-indigoHist-900" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-indigoHist-700/70 mb-1">Período</label>
+            <select id="tlEvEra" class="w-full px-3 py-2 rounded-xl bg-parchment-50 border border-parchment-200 text-xs text-indigoHist-900"></select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-indigoHist-700/70 mb-1">Descrição / Fato</label>
+            <textarea id="tlEvDesc" rows="3" placeholder="Ex.: Queda da Bastilha marcou o início da Revolução Francesa." class="w-full p-3 rounded-xl bg-parchment-50 border border-parchment-200 text-xs text-indigoHist-900 resize-none"></textarea>
+          </div>
+        </div>
+        <button id="btnSaveTlEvent" type="button" class="w-full py-2.5 rounded-xl bg-indigoHist-800 text-white text-xs font-bold transition active:scale-95">Salvar Evento</button>
+      </div>
+    </div>
+
     <!-- Custom Periods (Eras) Manager Modal -->
     <div id="eraModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-indigoHist-900/60 p-4">
       <div class="bg-white rounded-2xl p-5 max-w-xs w-full shadow-xl space-y-4 animate-in">
@@ -877,6 +926,7 @@
     const THEME_KEY = 'crononota_theme_v1';
     const ERAS_KEY = 'crononota_custom_eras_v1';
     const HIDDEN_ERAS_KEY = 'crononota_hidden_eras_v1';
+    const TIMELINE_KEY = 'crononota_custom_timeline_v1';
 
     function applyTheme(mode) {
       const isDark = mode === 'dark';
@@ -1036,6 +1086,9 @@
       captureMode: 'audio', // 'audio' | 'speech' | 'live_ai'
       customEras: [],
       hiddenEras: [],
+      customTimeline: [],
+      editingTlId: null,
+      collapsedEras: [],
       aiBuffer: '',
       aiPolishInFlight: false,
       keepWakeLock: true,
@@ -1060,6 +1113,8 @@
     let recognition = null;
     let mediaRecorder = null;
     let mediaStream = null;
+    let audioCtx = null;
+    let vuAnimFrame = null;
     let timerInterval = null;
     let simInterval = null;
     let toastTimeout = null;
@@ -1130,14 +1185,31 @@
     }
 
     function syncEraDropdown(selectedValue) {
-      const sel = document.getElementById('lectureEra');
-      if (!sel) return;
       const all = getAllEras();
-      const prev = selectedValue || sel.value || all[0] || '';
-      sel.innerHTML = all
-        .map(era => `<option value="${escapeHtml(era)}">${escapeHtml(era)}</option>`)
-        .join('');
-      sel.value = all.includes(prev) ? prev : (all[0] || '');
+      const optsHtml = all.map(era => `<option value="${escapeHtml(era)}">${escapeHtml(era)}</option>`).join('');
+      ['lectureEra', 'tlGenEraSelect', 'tlEvEra'].forEach(id => {
+        const sel = document.getElementById(id);
+        if (!sel) return;
+        const prev = (id === 'lectureEra' && selectedValue) ? selectedValue : (sel.value || all[0] || '');
+        sel.innerHTML = optsHtml;
+        sel.value = all.includes(prev) ? prev : (all[0] || '');
+      });
+    }
+
+    function loadCustomTimeline() {
+      try {
+        const raw = localStorage.getItem(TIMELINE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) state.customTimeline = parsed;
+        }
+      } catch (e) {}
+    }
+
+    function saveCustomTimeline() {
+      try {
+        localStorage.setItem(TIMELINE_KEY, JSON.stringify(state.customTimeline));
+      } catch (e) {}
     }
 
     function renderCustomErasList() {
@@ -1278,36 +1350,76 @@
     // Screen Wake Lock API (keeps phone awake for 2h class)
     // =====================================================
     let wakeLockSentinel = null;
+    let noSleepVideo = null;
+
+    function startNoSleepFallback() {
+      try {
+        if (!noSleepVideo) {
+          const c = document.createElement('canvas');
+          c.width = 2; c.height = 2;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 2, 2);
+          noSleepVideo = document.createElement('video');
+          noSleepVideo.setAttribute('playsinline', '');
+          noSleepVideo.muted = true;
+          noSleepVideo.loop = true;
+          noSleepVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;bottom:0;left:0;';
+          if (c.captureStream) {
+            noSleepVideo.srcObject = c.captureStream(1);
+          }
+          document.body.appendChild(noSleepVideo);
+        }
+        const p = noSleepVideo.play();
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) {}
+    }
+
+    function stopNoSleepFallback() {
+      try {
+        if (noSleepVideo) {
+          noSleepVideo.pause();
+        }
+      } catch (e) {}
+    }
 
     async function requestWakeLock() {
       if (!state.keepWakeLock) return;
-      if (!('wakeLock' in navigator)) {
-        const el = document.getElementById('wakeLockStatus');
-        if (el) el.textContent = 'Não suportado neste navegador (use o modo Tela Baixa)';
-        return;
+      const el = document.getElementById('wakeLockStatus');
+      // Always start silent video fallback on mobile user gesture for extra reliability
+      startNoSleepFallback();
+      if ('wakeLock' in navigator) {
+        try {
+          if (wakeLockSentinel) { try { await wakeLockSentinel.release(); } catch (e) {} }
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+          if (el) el.textContent = 'Ativo — mantendo a tela ligada';
+          wakeLockSentinel.addEventListener('release', () => {
+            if (state.isRecording && document.visibilityState === 'visible' && state.keepWakeLock) {
+              requestWakeLock();
+            } else if (el && !state.isRecording) {
+              el.textContent = 'Evita bloqueio durante aulas de 2 horas';
+            }
+          });
+          return;
+        } catch (e) {}
       }
-      try {
-        wakeLockSentinel = await navigator.wakeLock.request('screen');
-        const el = document.getElementById('wakeLockStatus');
-        if (el) el.textContent = 'Ativo — a tela permanecerá ligada';
-        wakeLockSentinel.addEventListener('release', () => {
-          const s = document.getElementById('wakeLockStatus');
-          if (s && !state.isRecording) s.textContent = 'Evita bloqueio durante aulas de 2 horas';
-        });
-      } catch (e) {
-        const el = document.getElementById('wakeLockStatus');
-        if (el) el.textContent = 'Bloqueado pela economia de bateria do aparelho';
-      }
+      if (el) el.textContent = 'Modo compatibilidade ativo (mantenha o app aberto)';
     }
 
     async function releaseWakeLock() {
+      stopNoSleepFallback();
       if (wakeLockSentinel) {
         try { await wakeLockSentinel.release(); } catch (e) {}
         wakeLockSentinel = null;
       }
       const el = document.getElementById('wakeLockStatus');
-      if (el && ('wakeLock' in navigator)) el.textContent = 'Evita bloqueio durante aulas de 2 horas';
+      if (el) el.textContent = 'Evita bloqueio durante aulas de 2 horas';
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.isRecording && state.keepWakeLock) {
+        requestWakeLock();
+      }
+    });
 
     // =====================================================
     // AI Config Persistence (stored locally on device)
@@ -1497,7 +1609,7 @@
       return fileObj;
     }
 
-    async function transcribeAudioWithAI() {
+    async function transcribeAudioWithAI(autoSaveAfter = false) {
       const blobs = state.importedFile ? [state.importedFile] : state.audioBlobs;
       if (!blobs || blobs.length === 0) {
         showToast('Grave ou importe um áudio primeiro.');
@@ -1531,11 +1643,12 @@
       setProgress(10, 'Preparando áudio completo (sem cortes)...');
 
       const promptText =
-        'Você é um assistente de anotações para um curso universitário de História em português. ' +
-        'Transcreva todo o conteúdo explicado pelo professor neste áudio em frases claras e organizadas para estudo. ' +
-        'EXCLUA perguntas de alunos, pedidos para repetir, chamadas e ruídos ou observações de sala de aula. ' +
-        'Quando o professor destacar algo importante para a prova, inicie a frase com "⭐ [Ponto de Prova] ". ' +
-        'Preserve todas as datas, séculos, nomes de personagens históricos e conceitos-chave.';
+        'Você é um transcritor acadêmico fiel para um curso de História em português do Brasil. ' +
+        'REGRAS ESTRITAS: ' +
+        '1) Transcreva APENAS o que é realmente falado no áudio — NUNCA invente, complete ou deduza palavras, datas ou fatos que não foram ditos (sem alucinações). Se um trecho estiver realmente inaudível, marque como [inaudível]. ' +
+        '2) Ignore barulhos de fundo, conversas paralelas, chamadas e perguntas de alunos feitas ao professor. ' +
+        '3) Mantenha exatamente todas as datas, séculos, nomes próprios e conceitos históricos mencionados. ' +
+        '4) Formate em frases claras com pontuação correta. Se o professor destacar algo importante para a prova, inicie a frase com "⭐ [Ponto de Prova] ".';
 
       try {
         let finalTranscript = '';
@@ -1554,7 +1667,11 @@
                     { text: promptText },
                     { fileData: { mimeType: uploaded.mimeType || mime, fileUri: uploaded.uri } }
                   ]
-                }]
+                }],
+                generationConfig: {
+                  temperature: 0.0,
+                  topP: 0.1
+                }
               })
             }
           );
@@ -1589,7 +1706,11 @@
           state.liveTranscript = finalTranscript;
           state.restoredSentences = [];
           renderLiveArea();
-          showToast('Aula inteira transcrita e organizada com sucesso!');
+          if (autoSaveAfter) {
+            saveCurrentNote();
+          } else {
+            showToast('Aula inteira transcrita e organizada com sucesso!');
+          }
         }
       } catch (err) {
         showToast('Falha na transcrição: ' + (err.message || 'verifique sua chave e conexão.'));
@@ -1622,12 +1743,12 @@
       if (badgeTxt) badgeTxt.textContent = 'IA editando e organizando o trecho ao vivo...';
 
       const prompt =
-        'Você está fazendo anotação SIMULTÂNEA de uma aula de História em português. ' +
-        'Reescreva apenas o trecho a seguir de forma clara, corrigindo pontuação e concordância, ' +
-        'SEM adicionar informações que não foram ditas. ' +
-        'EXCLUA perguntas de alunos, pedidos para repetir ou conversas de sala. ' +
-        'Se o trecho for apenas ruído/pergunta de aluno, responda exatamente VAZIO. ' +
-        'Se for um destaque de prova, comece com "⭐ [Ponto de Prova] ". ' +
+        'Você está fazendo anotação SIMULTÂNEA fiel de uma aula de História em português. ' +
+        'REGRAS: ' +
+        '1) Corrija apenas pontuação e erros óbvios de reconhecimento de voz — NUNCA invente ou acrescente fatos, datas ou palavras que não estejam no trecho. ' +
+        '2) EXCLUA perguntas de alunos, pedidos para repetir ou conversas de sala. ' +
+        '3) Se o trecho for apenas ruído ou pergunta de aluno, responda exatamente VAZIO. ' +
+        '4) Se for um destaque de prova, comece com "⭐ [Ponto de Prova] ". ' +
         'Trecho:\n' + chunk;
 
       try {
@@ -1637,7 +1758,11 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }]
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: {
+                temperature: 0.0,
+                topP: 0.1
+              }
             })
           }
         );
@@ -1859,7 +1984,8 @@
     }
 
     function renderLiveArea() {
-      const fullText = (state.liveTranscript + (state.liveInterim ? ' ' + state.liveInterim : '')).trim();
+      const pendingLive = ((state.aiBuffer || '') + (state.liveInterim ? ' ' + state.liveInterim : '')).trim();
+      const fullText = state.liveTranscript.trim();
       const formattedView = document.getElementById('liveFormattedView');
       const textarea = document.getElementById('liveTextarea');
       const wordCount = document.getElementById('liveWordCount');
@@ -1872,9 +1998,11 @@
       const cardTitle = document.getElementById('liveCardTitle');
 
       const capturing = state.isRecording || state.isSimulating;
-      const deferView = capturing && state.processOnFinish;
+      const deferView = capturing && state.processOnFinish && state.captureMode === 'audio';
 
-      cardTitle.textContent = deferView ? 'Capturando Áudio da Aula...' : 'Anotação da Aula';
+      cardTitle.textContent = deferView
+        ? 'Capturando Áudio da Aula...'
+        : (capturing && state.captureMode === 'live_ai' ? 'Ao Vivo + IA (Acompanhando)' : 'Anotação da Aula');
 
       const { kept, removed } = filterTranscript(fullText);
       state.filteredOut = removed;
@@ -1909,12 +2037,19 @@
             </div>
           `;
           lucide.createIcons();
-        } else if (!cleanText) {
-          formattedView.innerHTML = '<p class="text-indigoHist-700/50 italic text-xs text-center py-6">A anotação organizada aparecerá aqui após finalizar a gravação, com <span class="highlight-date">datas</span>, <span class="highlight-concept">conceitos</span> e <span class="highlight-person">personagens</span> destacados.</p>';
+        } else if (!cleanText && !pendingLive) {
+          formattedView.innerHTML = '<p class="text-indigoHist-700/50 italic text-xs text-center py-6">A anotação organizada aparecerá aqui em tempo real, com <span class="highlight-date">datas</span>, <span class="highlight-concept">conceitos</span> e <span class="highlight-person">personagens</span> destacados.</p>';
         } else {
-          formattedView.innerHTML = kept
+          const polishedHtml = kept
             .map(s => `<p class="leading-relaxed">${highlightText(s)}</p>`)
             .join('');
+          const liveHtml = pendingLive
+            ? `<div class="mt-2 pt-2 border-t border-dashed border-parchment-300 text-xs italic text-indigoHist-700/80 flex items-start gap-1.5">
+                 <span class="w-2 h-2 rounded-full bg-terracotta-500 animate-pulse mt-1 shrink-0"></span>
+                 <span>${escapeHtml(pendingLive)}</span>
+               </div>`
+            : '';
+          formattedView.innerHTML = polishedHtml + liveHtml;
           formattedView.scrollTop = formattedView.scrollHeight;
         }
       }
@@ -1984,16 +2119,39 @@
       }
     }
 
-    function stopAllCapture() {
+    async function stopAllCapture(shouldAutoSave = false) {
+      const wasMode = state.captureMode;
+      const hadLiveText = Boolean((state.liveTranscript || '').trim() || (state.aiBuffer || '').trim() || (state.liveInterim || '').trim());
+
       if (recognition) {
         try { recognition.stop(); } catch (e) {}
         recognition = null;
       }
-      if (state.captureMode === 'live_ai' && state.aiBuffer.trim()) {
-        polishLiveBufferWithAI(true);
+
+      // Include any unfinished interim words so nothing spoken right before Stop is lost
+      if (state.liveInterim && state.liveInterim.trim()) {
+        if (wasMode === 'live_ai' && state.aiApiKey && state.aiProvider === 'gemini') {
+          state.aiBuffer = (state.aiBuffer + ' ' + state.liveInterim.trim()).trim();
+        } else {
+          state.liveTranscript = (state.liveTranscript + ' ' + state.liveInterim.trim()).trim();
+        }
       }
+
       if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-        try { mediaRecorder.stop(); } catch (e) {}
+        try {
+          if (mediaRecorder.requestData) mediaRecorder.requestData();
+          mediaRecorder.stop();
+        } catch (e) {}
+      }
+      if (vuAnimFrame) {
+        cancelAnimationFrame(vuAnimFrame);
+        vuAnimFrame = null;
+      }
+      const vuWrap = document.getElementById('vuMeterWrap');
+      if (vuWrap) vuWrap.classList.add('hidden');
+      if (audioCtx) {
+        try { audioCtx.close(); } catch (e) {}
+        audioCtx = null;
       }
       if (mediaStream) {
         try { mediaStream.getTracks().forEach(t => t.stop()); } catch (e) {}
@@ -2024,6 +2182,18 @@
             : 'Anotação organizada! Você pode editar, adicionar marcadores ou salvar.')
         : 'Toque no microfone para escutar o professor ou teste com uma aula simulada.';
       renderLiveArea();
+
+      // Flush remaining live_ai buffer and auto-save when user tapped Stop
+      if (shouldAutoSave && (wasMode === 'speech' || wasMode === 'live_ai')) {
+        if (wasMode === 'live_ai' && state.aiBuffer.trim()) {
+          showToast('Finalizando e organizando o último trecho...');
+          await polishLiveBufferWithAI(true);
+        }
+        const finalCheck = (state.liveTranscript || '').trim();
+        if (finalCheck || hadLiveText) {
+          saveCurrentNote();
+        }
+      }
     }
 
     async function startAudioBlockRecording() {
@@ -2032,7 +2202,91 @@
         return;
       }
       try {
-        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // Lecture-tuned constraints: disable echoCancellation so distant voices (professor/TV) are NOT muted!
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+            sampleRate: 48000
+          }
+        });
+
+        // Build Web Audio voice enhancement chain (high-pass + low-pass + compressor + gain boost)
+        let recordStream = mediaStream;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            audioCtx = new AC();
+            if (audioCtx.state === 'suspended') await audioCtx.resume();
+            const source = audioCtx.createMediaStreamSource(mediaStream);
+
+            // Cut low room rumble / desk bumps (< 85 Hz)
+            const hpFilter = audioCtx.createBiquadFilter();
+            hpFilter.type = 'highpass';
+            hpFilter.frequency.value = 85;
+
+            // Trim high-frequency hiss (> 7.5 kHz) keeping vocal consonants crisp
+            const lpFilter = audioCtx.createBiquadFilter();
+            lpFilter.type = 'lowpass';
+            lpFilter.frequency.value = 7500;
+
+            // Level soft distant voices and loud nearby noises
+            const compressor = audioCtx.createDynamicsCompressor();
+            compressor.threshold.value = -32;
+            compressor.knee.value = 24;
+            compressor.ratio.value = 6;
+            compressor.attack.value = 0.005;
+            compressor.release.value = 0.18;
+
+            // Gentle gain boost for distant speakers
+            const gainNode = audioCtx.createGain();
+            gainNode.gain.value = 1.45;
+
+            // Real-time VU meter analyser
+            const analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 256;
+            const dest = audioCtx.createMediaStreamDestination();
+
+            source.connect(hpFilter);
+            hpFilter.connect(lpFilter);
+            lpFilter.connect(compressor);
+            compressor.connect(gainNode);
+            gainNode.connect(analyser);
+            analyser.connect(dest);
+
+            if (dest.stream && dest.stream.getAudioTracks().length > 0) {
+              recordStream = dest.stream;
+            }
+
+            // Start live VU meter feedback
+            const vuWrap = document.getElementById('vuMeterWrap');
+            const vuBar = document.getElementById('vuMeterBar');
+            if (vuWrap && vuBar) {
+              vuWrap.classList.remove('hidden');
+              const dataArr = new Uint8Array(analyser.frequencyBinCount);
+              const drawVU = () => {
+                if (!state.isRecording) return;
+                analyser.getByteTimeDomainData(dataArr);
+                let sum = 0;
+                for (let i = 0; i < dataArr.length; i++) {
+                  const v = (dataArr[i] - 128) / 128;
+                  sum += v * v;
+                }
+                const rms = Math.sqrt(sum / dataArr.length);
+                const pct = Math.min(100, Math.round(rms * 340));
+                vuBar.style.width = pct + '%';
+                vuBar.style.backgroundColor = pct > 75 ? '#C45A3B' : (pct > 18 ? '#4C6F5B' : '#C9933B');
+                vuAnimFrame = requestAnimationFrame(drawVU);
+              };
+              drawVU();
+            }
+          }
+        } catch (chainErr) {
+          recordStream = mediaStream;
+        }
+
         const mimeOptions = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
         const chosenMime = mimeOptions.find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
         state.audioMimeType = chosenMime || 'audio/webm';
@@ -2043,7 +2297,10 @@
         state.currentSessionId = 'sess-' + Date.now();
         await clearAudioDB();
 
-        mediaRecorder = chosenMime ? new MediaRecorder(mediaStream, { mimeType: chosenMime }) : new MediaRecorder(mediaStream);
+        const recOpts = chosenMime
+          ? { mimeType: chosenMime, audioBitsPerSecond: 96000 }
+          : { audioBitsPerSecond: 96000 };
+        mediaRecorder = new MediaRecorder(recordStream, recOpts);
 
         mediaRecorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) {
@@ -2059,9 +2316,14 @@
           }
         };
 
-        mediaRecorder.onstop = () => {
+        mediaRecorder.onstop = async () => {
           updateAudioReadyUI();
-          showToast('Gravação salva localmente! Clique em "Transcrever com IA" ou baixe o áudio.');
+          if (state.aiApiKey && state.audioBlobs.length > 0) {
+            showToast('Gravação finalizada! Transcrevendo aula automaticamente...');
+            await transcribeAudioWithAI(true);
+          } else {
+            showToast('Áudio salvo! Configure uma chave Gemini abaixo para transcrever automático.');
+          }
         };
 
         // Slice every 60 seconds so long 2-hour lectures persist safely minute by minute
@@ -2085,7 +2347,7 @@
 
     function toggleRecording() {
       if (state.isRecording || state.isSimulating) {
-        stopAllCapture();
+        stopAllCapture(true);
         return;
       }
 
@@ -2131,6 +2393,7 @@
           if (finalText) {
             if (state.captureMode === 'live_ai' && state.aiApiKey && state.aiProvider === 'gemini') {
               state.aiBuffer = (state.aiBuffer + ' ' + finalText).trim();
+              renderLiveArea();
               polishLiveBufferWithAI(false);
             } else {
               state.liveTranscript = (state.liveTranscript + ' ' + finalText).trim();
@@ -2238,7 +2501,7 @@
     }
 
     function saveCurrentNote() {
-      if (state.isRecording || state.isSimulating) stopAllCapture();
+      if (state.isRecording || state.isSimulating) stopAllCapture(false);
       const { kept, removed } = filterTranscript(state.liveTranscript);
       const text = kept.join(' ').trim();
       if (!text) {
@@ -2367,44 +2630,97 @@
         return;
       }
 
-      listEl.innerHTML = filtered
-        .map(note => {
-          const cfg = getEraConfig(note.era);
-          const ins = extractInsights(note.transcript);
-          const snippet = note.transcript.replace(/[⭐❓📅👤]\s*\[[^\]]+\]\s*/g, '').slice(0, 118);
-          const mediaHtml = cfg.image
-            ? `<img src="${cfg.image}" alt="${escapeHtml(note.era)}" class="w-full h-28 object-cover" />`
-            : `<div class="w-full h-16 bg-gradient-to-r from-indigoHist-800 to-indigoHist-700 flex items-center justify-between px-4 text-parchment-50">
-                 <i data-lucide="${cfg.icon}" class="w-7 h-7 text-gold-500/90"></i>
-                 <span class="text-[11px] font-semibold uppercase tracking-widest opacity-80">${escapeHtml(note.era)}</span>
-               </div>`;
+      const buildNoteCardHTML = (note) => {
+        const cfg = getEraConfig(note.era);
+        const ins = extractInsights(note.transcript);
+        const snippet = note.transcript.replace(/[⭐❓📅👤]\s*\[[^\]]+\]\s*/g, '').slice(0, 110);
+        const mediaHtml = cfg.image
+          ? `<img src="${cfg.image}" alt="${escapeHtml(note.era)}" class="w-full h-24 object-cover" />`
+          : `<div class="w-full h-14 bg-gradient-to-r from-indigoHist-800 to-indigoHist-700 flex items-center justify-between px-4 text-parchment-50">
+               <i data-lucide="${cfg.icon}" class="w-6 h-6 text-gold-500/90"></i>
+               <span class="text-[10px] font-semibold uppercase tracking-widest opacity-80">${escapeHtml(note.era)}</span>
+             </div>`;
 
-          return `
-            <article data-note-id="${escapeHtml(note.id)}" class="note-card bg-white rounded-2xl overflow-hidden border border-parchment-200 shadow-sm hover:shadow-md transition cursor-pointer active:scale-[0.99]">
-              ${mediaHtml}
-              <div class="p-4 space-y-2.5">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${cfg.color}">${escapeHtml(note.era)}</span>
-                  <span class="text-[11px] text-indigoHist-700/65 font-medium">${formatDateBR(note.createdAt)} · ${formatTimer(note.durationSec)}</span>
-                </div>
-                <div>
-                  <h3 class="font-serif text-base font-bold text-indigoHist-900 leading-snug">${escapeHtml(note.title)}</h3>
-                  <p class="text-[11px] font-medium text-indigoHist-700/70 mt-0.5">${escapeHtml(note.professor)}</p>
-                </div>
-                <p class="text-xs text-indigoHist-800/80 leading-relaxed">${escapeHtml(snippet)}${note.transcript.length > 118 ? '...' : ''}</p>
-                <div class="flex items-center gap-3 pt-1 border-t border-parchment-100 text-[11px] font-semibold text-indigoHist-700/80">
-                  <span class="flex items-center gap-1"><i data-lucide="calendar" class="w-3.5 h-3.5 text-terracotta-500"></i> ${ins.dates.length} datas</span>
-                  <span class="flex items-center gap-1"><i data-lucide="lightbulb" class="w-3.5 h-3.5 text-sage-600"></i> ${ins.concepts.length} conceitos</span>
-                  ${note.markers && note.markers.length > 0 ? `<span class="flex items-center gap-1 text-[#8A6118]"><i data-lucide="star" class="w-3.5 h-3.5 fill-gold-500 text-gold-500"></i> ${note.markers.length}</span>` : ''}
+        return `
+          <article data-note-id="${escapeHtml(note.id)}" class="note-card bg-white rounded-2xl overflow-hidden border border-parchment-200 shadow-sm hover:shadow-md transition cursor-pointer active:scale-[0.99]">
+            ${mediaHtml}
+            <div class="p-3.5 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${cfg.color}">${escapeHtml(note.era)}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-[10px] text-indigoHist-700/65 font-medium">${formatDateBR(note.createdAt)} · ${formatTimer(note.durationSec)}</span>
+                  <button type="button" data-del-note="${escapeHtml(note.id)}" title="Excluir caderno" class="card-del-btn p-1 rounded-lg text-red-500 hover:bg-red-50 transition">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
                 </div>
               </div>
-            </article>
-          `;
-        })
-        .join('');
+              <div>
+                <h3 class="font-serif text-sm font-bold text-indigoHist-900 leading-snug">${escapeHtml(note.title)}</h3>
+                <p class="text-[11px] font-medium text-indigoHist-700/70 mt-0.5">${escapeHtml(note.professor)}</p>
+              </div>
+              <p class="text-xs text-indigoHist-800/80 leading-relaxed">${escapeHtml(snippet)}${note.transcript.length > 110 ? '...' : ''}</p>
+              <div class="flex items-center gap-3 pt-1 border-t border-parchment-100 text-[10px] font-semibold text-indigoHist-700/80">
+                <span class="flex items-center gap-1"><i data-lucide="calendar" class="w-3 h-3 text-terracotta-500"></i> ${ins.dates.length} datas</span>
+                <span class="flex items-center gap-1"><i data-lucide="lightbulb" class="w-3 h-3 text-sage-600"></i> ${ins.concepts.length} conceitos</span>
+                ${note.markers && note.markers.length > 0 ? `<span class="flex items-center gap-1 text-[#8A6118]"><i data-lucide="star" class="w-3 h-3 fill-gold-500 text-gold-500"></i> ${note.markers.length}</span>` : ''}
+              </div>
+            </div>
+          </article>
+        `;
+      };
+
+      // Group notebooks by Period folder when viewing "Todos"
+      if (state.selectedEraFilter === 'Todos') {
+        const grouped = {};
+        filtered.forEach(n => {
+          if (!grouped[n.era]) grouped[n.era] = [];
+          grouped[n.era].push(n);
+        });
+        listEl.innerHTML = Object.entries(grouped)
+          .map(([eraName, notesArr]) => {
+            const cfg = getEraConfig(eraName);
+            const collapsed = state.collapsedEras.includes(eraName);
+            return `
+              <div class="space-y-2">
+                <button type="button" data-folder="${escapeHtml(eraName)}" class="era-folder-btn w-full flex items-center justify-between px-3 py-2 rounded-xl bg-parchment-100/80 hover:bg-parchment-200/80 border border-parchment-200 transition">
+                  <span class="flex items-center gap-2 text-xs font-bold text-indigoHist-900">
+                    <i data-lucide="folder" class="w-4 h-4 text-gold-500"></i>
+                    <span>${escapeHtml(eraName)}</span>
+                    <span class="px-1.5 py-0.5 rounded-full bg-white text-[10px] font-bold text-indigoHist-700 border border-parchment-200">${notesArr.length}</span>
+                  </span>
+                  <i data-lucide="${collapsed ? 'chevron-right' : 'chevron-down'}" class="w-4 h-4 text-indigoHist-700"></i>
+                </button>
+                <div class="${collapsed ? 'hidden' : 'space-y-3 pl-1'}">
+                  ${notesArr.map(buildNoteCardHTML).join('')}
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        listEl.querySelectorAll('.era-folder-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const f = btn.dataset.folder;
+            if (state.collapsedEras.includes(f)) {
+              state.collapsedEras = state.collapsedEras.filter(x => x !== f);
+            } else {
+              state.collapsedEras.push(f);
+            }
+            renderNotesView();
+          });
+        });
+      } else {
+        listEl.innerHTML = filtered.map(buildNoteCardHTML).join('');
+      }
 
       listEl.querySelectorAll('.note-card').forEach(card => {
         card.addEventListener('click', () => openNoteModal(card.dataset.noteId));
+      });
+      listEl.querySelectorAll('.card-del-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.pendingDeleteId = btn.dataset.delNote;
+          document.getElementById('confirmModal').classList.remove('hidden');
+        });
       });
       lucide.createIcons();
     }
@@ -2431,16 +2747,28 @@
       });
 
       const events = [];
+      // 1. Auto-extracted from saved lessons
       state.notes.forEach(note => {
         if (state.timelineEraFilter !== 'Todos' && note.era !== state.timelineEraFilter) return;
         const ins = extractInsights(note.transcript);
         ins.datedEvents.forEach(ev => {
           events.push({
             ...ev,
+            isCustom: false,
             noteId: note.id,
             noteTitle: note.title,
             era: note.era
           });
+        });
+      });
+
+      // 2. AI-generated & manual editable events
+      (state.customTimeline || []).forEach(ev => {
+        if (state.timelineEraFilter !== 'Todos' && ev.era !== state.timelineEraFilter) return;
+        events.push({
+          ...ev,
+          isCustom: true,
+          sortKey: parseYearSortValue(ev.dateLabel || '')
         });
       });
 
@@ -2450,7 +2778,7 @@
       if (events.length === 0) {
         container.innerHTML = `
           <div class="bg-white rounded-2xl p-6 border border-parchment-200 text-center text-xs text-indigoHist-700/75">
-            Nenhuma data encontrada para esse período. Grave aulas mencionando anos ou séculos para preencher sua linha do tempo.
+            Nenhuma data encontrada para esse período. Grave aulas ou clique em <strong>Gerar</strong> acima para criar uma linha do tempo com IA!
           </div>`;
         return;
       }
@@ -2458,17 +2786,26 @@
       container.innerHTML = events
         .map(ev => {
           const cfg = getEraConfig(ev.era);
+          const actions = ev.isCustom
+            ? `<div class="flex items-center gap-1">
+                 <button type="button" data-edit-tl="${escapeHtml(ev.id)}" class="edit-tl-btn p-1 rounded-lg text-sage-600 hover:bg-sage-100 transition" title="Editar"><i data-lucide="pencil" class="w-3 h-3"></i></button>
+                 <button type="button" data-del-tl="${escapeHtml(ev.id)}" class="del-tl-btn p-1 rounded-lg text-red-500 hover:bg-red-50 transition" title="Excluir"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+               </div>`
+            : '';
           return `
-            <div data-open-note="${escapeHtml(ev.noteId)}" class="tl-item relative bg-white rounded-2xl p-3.5 border border-parchment-200 shadow-sm cursor-pointer hover:border-terracotta-500/40 transition">
-              <span class="absolute -left-[22px] top-4 w-3.5 h-3.5 rounded-full bg-terracotta-500 border-2 border-parchment-50 shadow-sm"></span>
+            <div ${ev.isCustom ? '' : `data-open-note="${escapeHtml(ev.noteId)}"`} class="${ev.isCustom ? '' : 'tl-item cursor-pointer'} relative bg-white rounded-2xl p-3.5 border border-parchment-200 shadow-sm hover:border-terracotta-500/40 transition">
+              <span class="absolute -left-[22px] top-4 w-3.5 h-3.5 rounded-full ${ev.isCustom ? 'bg-gold-500' : 'bg-terracotta-500'} border-2 border-parchment-50 shadow-sm"></span>
               <div class="flex items-center justify-between gap-2 mb-1">
                 <span class="px-2 py-0.5 rounded-md bg-gold-100 text-[#825A13] font-serif text-xs font-bold">${escapeHtml(ev.dateLabel)}</span>
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${cfg.color}">${escapeHtml(ev.era)}</span>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${cfg.color}">${escapeHtml(ev.era)}</span>
+                  ${actions}
+                </div>
               </div>
               <p class="text-xs text-indigoHist-900 leading-relaxed">${escapeHtml(ev.snippet)}</p>
               <div class="text-[10px] font-semibold text-indigoHist-700/65 mt-1.5 flex items-center gap-1">
-                <i data-lucide="file-text" class="w-3 h-3"></i>
-                ${escapeHtml(ev.noteTitle)}
+                <i data-lucide="${ev.isCustom ? 'sparkles' : 'file-text'}" class="w-3 h-3 ${ev.isCustom ? 'text-gold-500' : ''}"></i>
+                ${escapeHtml(ev.isCustom ? (ev.source || 'Linha do Tempo IA') : ev.noteTitle)}
               </div>
             </div>
           `;
@@ -2477,6 +2814,28 @@
 
       container.querySelectorAll('.tl-item').forEach(el => {
         el.addEventListener('click', () => openNoteModal(el.dataset.openNote));
+      });
+      container.querySelectorAll('.edit-tl-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const ev = state.customTimeline.find(x => x.id === btn.dataset.editTl);
+          if (!ev) return;
+          state.editingTlId = ev.id;
+          document.getElementById('tlEventModalTitle').textContent = 'Editar Evento';
+          document.getElementById('tlEvDate').value = ev.dateLabel || '';
+          document.getElementById('tlEvEra').value = ev.era || getAllEras()[0] || '';
+          document.getElementById('tlEvDesc').value = ev.snippet || '';
+          document.getElementById('tlEventModal').classList.remove('hidden');
+        });
+      });
+      container.querySelectorAll('.del-tl-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.customTimeline = state.customTimeline.filter(x => x.id !== btn.dataset.delTl);
+          saveCustomTimeline();
+          renderTimelineView();
+          showToast('Evento removido da linha do tempo');
+        });
       });
       lucide.createIcons();
     }
@@ -2825,7 +3184,111 @@
     function init() {
       loadTheme();
       loadCustomEras();
+      loadCustomTimeline();
       loadNotes();
+
+      // Timeline Event Modal handlers
+      document.getElementById('btnAddTimelineEvent').addEventListener('click', () => {
+        state.editingTlId = null;
+        document.getElementById('tlEventModalTitle').textContent = 'Novo Evento';
+        document.getElementById('tlEvDate').value = '';
+        document.getElementById('tlEvEra').value = state.timelineEraFilter !== 'Todos' ? state.timelineEraFilter : (getAllEras()[0] || '');
+        document.getElementById('tlEvDesc').value = '';
+        document.getElementById('tlEventModal').classList.remove('hidden');
+      });
+      document.getElementById('btnCloseTlModal').addEventListener('click', () => {
+        document.getElementById('tlEventModal').classList.add('hidden');
+      });
+      document.getElementById('btnSaveTlEvent').addEventListener('click', () => {
+        const dateLabel = document.getElementById('tlEvDate').value.trim();
+        const era = document.getElementById('tlEvEra').value;
+        const snippet = document.getElementById('tlEvDesc').value.trim();
+        if (!dateLabel || !snippet) {
+          showToast('Preencha a data e a descrição do evento.');
+          return;
+        }
+        if (state.editingTlId) {
+          const idx = state.customTimeline.findIndex(x => x.id === state.editingTlId);
+          if (idx >= 0) {
+            state.customTimeline[idx] = { ...state.customTimeline[idx], dateLabel, era, snippet };
+          }
+        } else {
+          state.customTimeline.push({
+            id: 'tl-' + Date.now(),
+            dateLabel,
+            era,
+            snippet,
+            source: 'Adicionado manualmente'
+          });
+        }
+        saveCustomTimeline();
+        document.getElementById('tlEventModal').classList.add('hidden');
+        renderTimelineView();
+        showToast('Evento salvo na linha do tempo!');
+      });
+
+      // AI Timeline Generator
+      document.getElementById('btnGenerateTimelineAI').addEventListener('click', async () => {
+        const era = document.getElementById('tlGenEraSelect').value || getAllEras()[0];
+        if (!state.aiApiKey || state.aiProvider !== 'gemini') {
+          showToast('Configure sua chave Gemini na aba Gravar para gerar com IA.');
+          return;
+        }
+        const btn = document.getElementById('btnGenerateTimelineAI');
+        const lbl = document.getElementById('btnGenTLLabel');
+        btn.disabled = true;
+        lbl.textContent = 'Gerando...';
+
+        const notesContext = state.notes
+          .filter(n => n.era === era)
+          .map(n => `- ${n.title}: ${n.transcript.slice(0, 600)}`)
+          .join('\n');
+
+        const prompt =
+          `Você é um professor de História. Crie uma linha do tempo cronológica com 5 a 7 marcos essenciais para o período/tema "${era}" em português do Brasil.` +
+          (notesContext ? ` Considere também estas anotações já feitas pelo aluno:\n${notesContext}` : '') +
+          '\nResponda APENAS em JSON válido, sem markdown, no formato: [{"dateLabel":"ex: 1789","snippet":"resumo curto e preciso"}]';
+
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.aiApiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { temperature: 0.2 }
+              })
+            }
+          );
+          if (!res.ok) throw new Error('Erro API ' + res.status);
+          const data = await res.json();
+          let rawText = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+          rawText = rawText.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+          const arr = JSON.parse(rawText);
+          if (!Array.isArray(arr) || arr.length === 0) throw new Error('Resposta vazia');
+          arr.forEach((item, i) => {
+            if (item && item.dateLabel && item.snippet) {
+              state.customTimeline.push({
+                id: 'tl-ai-' + Date.now() + '-' + i,
+                dateLabel: String(item.dateLabel).trim(),
+                era,
+                snippet: String(item.snippet).trim(),
+                source: 'Linha do Tempo IA'
+              });
+            }
+          });
+          saveCustomTimeline();
+          state.timelineEraFilter = era;
+          renderTimelineView();
+          showToast(`${arr.length} eventos criados para "${era}"!`);
+        } catch (err) {
+          showToast('Não foi possível gerar agora. Verifique sua chave Gemini.');
+        } finally {
+          btn.disabled = false;
+          lbl.textContent = 'Gerar';
+        }
+      });
 
       const btnTheme = document.getElementById('btnToggleTheme');
       if (btnTheme) {
@@ -3044,10 +3507,11 @@
         if (state.isRecording) stopAllCapture();
         state.captureMode = 'live_ai';
         updateModeUI();
+        renderLiveArea();
         if (!state.aiApiKey || state.aiProvider !== 'gemini') {
           showToast('Configure sua chave Gemini abaixo para a IA editar ao vivo.');
         } else {
-          showToast('Modo simultâneo ativado: a IA edita e limpa enquanto grava!');
+          showToast('Modo simultâneo ativado: você acompanha e a IA edita ao vivo!');
         }
       });
 
@@ -3143,7 +3607,7 @@
       });
 
       // Transcribe with AI button
-      document.getElementById('btnTranscribeAI').addEventListener('click', transcribeAudioWithAI);
+      document.getElementById('btnTranscribeAI').addEventListener('click', () => transcribeAudioWithAI(false));
 
       // AI config panel controls
       document.getElementById('btnToggleAIConfig').addEventListener('click', () => {
